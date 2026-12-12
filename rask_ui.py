@@ -40,7 +40,11 @@ DEFAULT_CONFIG = {
               "Аутригер 1", "Аутригер 2", "Аутригер 3", "Аутригер 4", "Ось X"],
     "speed": {"lift": 2.0, "outrig": 2.0, "x": 5.0},
     "step": {"lift": "1", "outrig": "1", "x": "1"},
+    # толчок: false — как в BTP_fabion_kaliningrad (M587/M594 S±10000 при нажатии, S0/T при отпускании);
+    # true — M595 со сторожевым таймером платы (нужна прошивка с M595)
+    "jog_watchdog": False,
 }
+JOG_DIST_MM = 10000     # как в BTP: ход ограничат концевики и мягкие пределы
 
 # поля кадра 0 телеметрии платы (поле 0 — «st1»)
 F_FLAGS = 4
@@ -148,7 +152,8 @@ class GatewayLink:
             return False
         try:
             self.sock.sendall((line.strip() + "\n").encode("ascii", errors="replace"))
-            self.log("> " + line.strip())
+            if not (line.startswith("num1 M595") and " S" not in line and " T" not in line):
+                self.log("> " + line.strip())          # повторы толчка в журнал не пишем
             return True
         except OSError as e:
             self.log("ошибка отправки: %s" % e, err=True)
@@ -271,9 +276,9 @@ class MotorRow:
         btn = ttk.Frame(parent)
         btn.grid(row=row, column=c, padx=4)
         c += 1
-        plus, minus = ("▲ вверх", "▼ вниз") if kind == "lift" else ("+ шаг", "− шаг")
-        ttk.Button(btn, text=plus, width=8, command=lambda: self.jog(+1)).pack(side="left", padx=1)
-        ttk.Button(btn, text=minus, width=8, command=lambda: self.jog(-1)).pack(side="left", padx=1)
+        plus, minus = ("▲ вверх", "▼ вниз") if kind == "lift" else ("+", "−")
+        app.move_button(btn, plus, 8, kind, lambda: mask_of([motor]), +1, single=motor).pack(side="left", padx=1)
+        app.move_button(btn, minus, 8, kind, lambda: mask_of([motor]), -1, single=motor).pack(side="left", padx=1)
         ttk.Button(btn, text="База", width=6, command=self.home).pack(side="left", padx=1)
         ttk.Button(btn, text="Стоп", width=6, command=self.stop).pack(side="left", padx=1)
 
@@ -284,15 +289,6 @@ class MotorRow:
         ttk.Button(go, text="→ мм", width=6, command=self.goto).pack(side="left", padx=1)
 
     # --- команды одного мотора (M587) ---
-    def jog(self, sign):
-        step = self.app.group_step(self.kind)
-        if step is None:
-            return
-        v = self.app.group_speed(self.kind)
-        if v is None:
-            return
-        self.app.board("M587 I%d V%s" % (self.motor, fmt(v, 3)))
-        self.app.board("M587 I%d S%s" % (self.motor, fmt(sign * step, 3)))
 
     def goto(self):
         try:
@@ -370,10 +366,15 @@ class GroupPanel:
 
         top = ttk.Frame(frm)
         top.pack(fill="x", pady=(0, 4))
-        ttk.Label(top, text="Шаг, мм").pack(side="left")
-        self.step = ttk.Combobox(top, width=6, values=["0.1", "0.5", "1", "5", "10", "50", "100"])
+        self.mode = tk.StringVar(value=app.cfg.get("mode", {}).get(kind, "jog"))
+        ttk.Radiobutton(top, text="Толчок", variable=self.mode, value="jog").pack(side="left")
+        ttk.Radiobutton(top, text="Шаг", variable=self.mode, value="step").pack(side="left", padx=(0, 4))
+        self.step = ttk.Combobox(top, width=6, values=["0.1", "0.5", "1", "5", "10", "50", "100", "1000"])
         self.step.set(app.cfg["step"].get(kind, "1"))
-        self.step.pack(side="left", padx=(2, 10))
+        self.step.pack(side="left", padx=2)
+        self.units = ttk.Combobox(top, width=5, state="readonly", values=["мм", "шаги"])
+        self.units.set(app.cfg.get("units", {}).get(kind, "мм"))
+        self.units.pack(side="left", padx=(0, 10))
         ttk.Label(top, text="Скорость, мм/с").pack(side="left")
         self.speed = ttk.Entry(top, width=6)
         self.speed.insert(0, fmt(app.cfg["speed"].get(kind, 2.0), 3))
@@ -381,8 +382,8 @@ class GroupPanel:
 
         if kind != "x":
             plus, minus = ("▲ Все вверх", "▼ Все вниз") if kind == "lift" else ("+ Все", "− Все")
-            ttk.Button(top, text=plus, command=lambda: self.group_jog(+1)).pack(side="left", padx=2)
-            ttk.Button(top, text=minus, command=lambda: self.group_jog(-1)).pack(side="left", padx=2)
+            app.move_button(top, plus, 12, kind, self.mask, +1).pack(side="left", padx=2)
+            app.move_button(top, minus, 12, kind, self.mask, -1).pack(side="left", padx=2)
             ttk.Button(top, text="База всех", command=self.group_home).pack(side="left", padx=2)
             ttk.Button(top, text="Стоп группы", command=self.group_stop).pack(side="left", padx=2)
             ttk.Label(top, text="   Все в, мм").pack(side="left")
@@ -402,11 +403,6 @@ class GroupPanel:
             return 0
         return mask_of(sel)
 
-    def group_jog(self, sign):
-        m, step, v = self.mask(), self.app.group_step(self.kind), self.app.group_speed(self.kind)
-        if not m or step is None or v is None:
-            return
-        self.app.board("M594 G%d V%s S%s" % (m, fmt(v, 3), fmt(sign * step, 3)))
 
     def group_goto(self):
         try:
@@ -437,6 +433,7 @@ class App:
         self.link = GatewayLink(self.log)
         self.brake_motor = [0, 1, 2, 3]
         self._prev_packets, self._prev_t = 0, time.time()
+        self._jog, self._jog_after = None, None
 
         root.title("РАСК — управление лифтами и аутригерами")
         root.geometry("1180x860")
@@ -717,7 +714,73 @@ class App:
         self.link.send(line)
 
     def stop_all(self):
+        self.jog_release()
         self.board("M589 S")
+
+    # ---------------- кнопки движения: толчок (пока нажата) или шаг ----------------
+    JOG_KEEPALIVE_MS = 100     # повтор M595; сторожевой таймер платы — 400 мс
+
+    def move_button(self, parent, text, width, kind, get_mask, sign, single=None):
+        b = ttk.Button(parent, text=text, width=width)
+        b.bind("<ButtonPress-1>", lambda e: self.move_press(kind, get_mask, sign, single))
+        b.bind("<ButtonRelease-1>", lambda e: self.jog_release())
+        return b
+
+    def move_press(self, kind, get_mask, sign, single):
+        g = self.groups[kind]
+        v = self.group_speed(kind)
+        if v is None:
+            return
+        if g.mode.get() == "jog":
+            m = get_mask()
+            if not m:
+                return
+            self.jog_release()
+            self._jog = (m, sign, single)
+            if self.cfg.get("jog_watchdog"):
+                self.board("M595 G%d D%d S V%s" % (m, sign, fmt(v, 3)))
+                self._jog_after = self.root.after(self.JOG_KEEPALIVE_MS, self._jog_keepalive)
+            elif single is not None:            # как Jog() в BTP: скорость, затем ход ±10000 мм
+                self.board("M587 I%d V%s" % (single, fmt(v, 3)))
+                self.board("M587 I%d S%d" % (single, sign * JOG_DIST_MM))
+            else:                               # группа: общий старт (M594)
+                self.board("M594 G%d V%s S%d" % (m, fmt(v, 3), sign * JOG_DIST_MM))
+            return
+        # шаг: фиксированное перемещение в мм или шагах
+        step = self.group_step(kind)
+        if step is None:
+            return
+        steps = g.units.get() == "шаги"
+        d = ("%d L" % round(sign * step)) if steps else fmt(sign * step, 3)
+        if single is not None:
+            self.board("M587 I%d V%s" % (single, fmt(v, 3)))
+            self.board("M587 I%d S%s" % (single, d))
+        else:
+            m = get_mask()
+            if m:
+                self.board("M594 G%d V%s S%s" % (m, fmt(v, 3), d))
+
+    def _jog_keepalive(self):
+        self._jog_after = None
+        if not self._jog:
+            return
+        m, sign, _ = self._jog
+        self.board("M595 G%d D%d" % (m, sign))      # без S — только продлить таймер
+        self._jog_after = self.root.after(self.JOG_KEEPALIVE_MS, self._jog_keepalive)
+
+    def jog_release(self):
+        if self._jog_after:
+            self.root.after_cancel(self._jog_after)
+            self._jog_after = None
+        if self._jog:
+            m, _, single = self._jog
+            self._jog = None
+            if self.cfg.get("jog_watchdog"):
+                self.board("M595 G%d T" % m)
+            elif single is not None:            # как Kill() в BTP
+                self.board("M587 I%d S0" % single)
+            else:
+                self.board("M594 G%d T" % m)
 
     def brake_of_motor(self, m):
         for b, mm in enumerate(self.brake_motor):
@@ -732,7 +795,7 @@ class App:
                 raise ValueError
             return v
         except ValueError:
-            messagebox.showwarning("РАСК", "Шаг должен быть положительным числом (мм)")
+            messagebox.showwarning("РАСК", "Шаг должен быть положительным числом")
             return None
 
     def group_speed(self, kind):
@@ -802,8 +865,12 @@ class App:
         except ValueError:
             pass
         self.cfg["settings_json"] = self.e_json.get().strip()
+        self.cfg.setdefault("mode", {})
+        self.cfg.setdefault("units", {})
         for k, g in self.groups.items():
             self.cfg["step"][k] = g.step.get()
+            self.cfg["mode"][k] = g.mode.get()
+            self.cfg["units"][k] = g.units.get()
             try:
                 self.cfg["speed"][k] = float(g.speed.get().replace(",", "."))
             except ValueError:
