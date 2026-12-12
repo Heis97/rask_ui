@@ -52,6 +52,7 @@ F_END_HOME_DIR = 7
 F_END_MIN, F_END_MAX, F_END_HOME = 14, 15, 16
 F_LIMIT, F_HOMED, F_HOMING = 17, 18, 19
 F_BRAKES, F_BRAKE_MODE, F_REFUSED, F_MOVING = 20, 21, 22, 23
+F_END_EN = 24          # концевики мотора включены (M592 E)
 
 C_OFF = "#d9d9d9"
 C_ON = "#3cb371"      # зелёный
@@ -260,6 +261,10 @@ class MotorRow:
         ind = ttk.Frame(parent)
         ind.grid(row=row, column=c, padx=4)
         c += 1
+        # концевики мотора: снять галочку — мотор ездит без упоров (наладка), база недоступна
+        self.end_en = tk.BooleanVar(value=True)
+        self._end_en_changed = 0.0
+        ttk.Checkbutton(ind, text="конц.", variable=self.end_en, command=self._end_toggle).pack(side="left", padx=(0, 4))
         if kind == "lift":
             self.i_top = Indicator(ind, "верх")
             self.i_bot = Indicator(ind, "низ")
@@ -302,7 +307,15 @@ class MotorRow:
         self.app.board("M587 I%d V%s" % (self.motor, fmt(v, 3)))
         self.app.board("M587 I%d P%s" % (self.motor, fmt(p, 3)))
 
+    def _end_toggle(self):
+        self._end_en_changed = time.time()
+        self.app.send_end_mask()
+
     def home(self):
+        if not self.end_en.get():
+            messagebox.showwarning("РАСК", "У мотора «%s» выключены концевики — базирование невозможно."
+                                   % self.app.cfg["names"][self.motor])
+            return
         v = self.app.group_speed(self.kind)
         if v is None:
             return
@@ -342,6 +355,12 @@ class MotorRow:
         else:
             self.i_end.set(C_HIT if bit(F_END_HOME) else C_OFF)
 
+        if len(f0) > F_END_EN and time.time() - self._end_en_changed > 2.0:
+            en = bit(F_END_EN)
+            if self.end_en.get() != en:
+                self.end_en.set(en)
+        ends_off = len(f0) > F_END_EN and not bit(F_END_EN)
+
         if bit(F_HOMING):
             self.i_state.set(C_BLUE, "база…")
         elif bit(F_MOVING):
@@ -350,6 +369,8 @@ class MotorRow:
             self.i_state.set(C_HIT, "упор")
         elif bit(F_REFUSED):
             self.i_state.set(C_WARN, "тормоз!")
+        elif ends_off:
+            self.i_state.set(C_WARN, "без конц.")
         elif bit(F_HOMED):
             self.i_state.set(C_OFF, "в базе ✓")
         else:
@@ -554,6 +575,7 @@ class App:
         ("home_dir1", "база K (1/-1)", int, 5),
         ("end_inv1", "инв. конц. E", int, 4),
         ("end_swap1", "MIN↔MAX G", int, 4),
+        ("end_enable1", "конц. вкл", int, 4),
         ("v_def1", "скор. V", float, 6),
         ("a_max1", "ускор. A", float, 6),
         ("soft_en1", "мягк. Z", int, 4),
@@ -561,7 +583,7 @@ class App:
         ("soft_max_pos1", "макс, шаги", int, 9),
     ]
     # значения по умолчанию — как в SettingsString.fill_missing() шлюза
-    MOTOR_DEFAULTS = {"steps_per_mm1": 100, "motor_dir1": 1, "home_dir1": 1, "end_inv1": 0, "end_swap1": 0,
+    MOTOR_DEFAULTS = {"steps_per_mm1": 100, "motor_dir1": 1, "home_dir1": 1, "end_inv1": 0, "end_swap1": 0, "end_enable1": 1,
                       "v_def1": 2.0, "a_max1": 2.0, "soft_en1": 0, "soft_min_pos1": 0, "soft_max_pos1": 100000}
     BRAKE_DEFAULTS = {"brake_auto": 1, "brake_release_level": 1, "brake_on_delay_ms": 200,
                       "brake_off_delay_ms": 300, "end_debounce_ms": 20, "group_stop_on_limit": 1}
@@ -613,7 +635,9 @@ class App:
         hint = ("Порядок наладки: 1) для каждого лифта подобрать D так, чтобы «▲ вверх» поднимал лифт;\n"
                 "2) нажать рукой концевики и проверить индикаторы (если горят без нажатия — E = 1);\n"
                 "3) K: 1 — база в «+», -1 — в «−». У аутригеров и X концевик должен стоять со стороны базы;\n"
-                "4) скорость V — мм/с, ускорение A — мм/с² (торможения в прошивке нет: остановка сразу).\n"
+                "4) скорость V — мм/с, ускорение A — мм/с² (торможения в прошивке нет: остановка сразу);\n"
+                "5) «конц. вкл» = 0 — концевики мотора не останавливают его (наладка без концевиков), база запрещена.\n"
+                "   Галочка «конц.» на вкладке «Управление» меняет это сразу, до перезапуска шлюза.\n"
                 "После «Сохранить и применить» шлюз перечитывает файл (main M614) и шлёт настройки на плату.")
         ttk.Label(parent, text=hint, foreground="#555", justify="left", padding=8).pack(fill="x")
         if os.path.exists(self.json_path()):
@@ -668,6 +692,8 @@ class App:
                     txt = self.set_entries[(key, m)].get().strip().replace(",", ".")
                     if txt != "":
                         arr[m] = typ(float(txt)) if typ is int else typ(txt)
+                    if key in ("end_inv1", "end_swap1", "end_enable1", "soft_en1") and arr[m] not in (0, 1):
+                        raise ValueError("%s мотора %d: только 0 или 1" % (key, m))
                     if key in ("motor_dir1", "home_dir1") and arr[m] not in (1, -1):
                         raise ValueError("%s мотора %d: только 1 или -1" % (key, m))
                     if key == "steps_per_mm1" and arr[m] <= 0:
@@ -712,6 +738,14 @@ class App:
         if not (line.startswith("num1") or line.startswith("main")):
             line = "num1 " + line
         self.link.send(line)
+
+    def send_end_mask(self):
+        m = 0
+        for g in self.groups.values():
+            for r in g.rows:
+                if r.end_en.get():
+                    m |= 1 << r.motor
+        self.board("M592 E%d" % m)
 
     def stop_all(self):
         self.jog_release()
