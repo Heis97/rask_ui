@@ -14,13 +14,24 @@
     "Ось X"
   ],
   "speed": {
-    "lift": 2.0,
-    "outrig": 2.0,
+    "lift": 0.3,
+    "outrig": 5.0,
     "x": 5.0
   },
   "step": {
     "lift": "1",
     "outrig": "1",
     "x": "1"
+  },
+  "jog_watchdog": false,
+  "mode": {
+    "lift": "jog",
+    "outrig": "jog",
+    "x": "jog"
+  },
+  "units": {
+    "lift": "мм",
+    "outrig": "мм",
+    "x": "мм"
   }
 }

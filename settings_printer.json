@@ -1,0 +1,246 @@
+{
+  "max_acs": 50.0,
+  "max_r": 0.3,
+  "min_dist": 0.1,
+  "motors_count1": 9,
+  "motor_layout": 2,
+  "a_max1": [
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0
+  ],
+  "v_def1": [
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0
+  ],
+  "end_inv1": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "motor_dir1": [
+    -1,
+    -1,
+    -1,
+    -1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "steps_per_mm1": [
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100
+  ],
+  "home_dir1": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "home_pos1": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "soft_max_pos1": [
+    100000,
+    100000,
+    100000,
+    100000,
+    100000,
+    100000,
+    100000,
+    100000,
+    100000
+  ],
+  "soft_min_pos1": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "motors_count2": 0,
+  "z_park_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "a_max2": [],
+  "v_def2": [],
+  "end_inv2": [],
+  "motor_dir2": [],
+  "steps_per_mm2": [],
+  "home_dir2": [],
+  "home_pos2": [],
+  "calibrate_nossle_x": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "calibrate_nossle_y": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "calibrate_nossle_z": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "laser_calibr_vel_fast": 10.0,
+  "laser_calibr_vel_slow": 3.0,
+  "laser_filter_ms": 30,
+  "laser_calibr_max_width": 3.0,
+  "laser_calibr_z_tol": 0.2,
+  "laser_calibr_z_recheck": 2.0,
+  "laser_calibr_retries": 3,
+  "calibrate_nossles_offset_x": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "calibrate_nossles_offset_y": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "calibrate_nossles_offset_z": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "offset_plate_x": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "offset_plate_y": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "offset_plate_z": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "offset_las_sys_x": 0.0,
+  "offset_las_sys_y": 0.0,
+  "offset_las_sys_z": 0.0,
+  "table_work_pos": 0,
+  "table_change_pos": 0,
+  "table_open_pos": 0,
+  "lift_up_val": 0,
+  "soft_en1": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "servo_close_pos": [
+    136,
+    136,
+    136
+  ],
+  "servo_open_pos": [
+    115,
+    115,
+    115
+  ],
+  "syr_end_trig_level": 1,
+  "servo_open_val": 0,
+  "servo_close_val": 0,
+  "servo_osc1_open_val": 0,
+  "servo_osc1_close_val": 0,
+  "servo_osc2_open_val": 0,
+  "servo_osc2_close_val": 0,
+  "osc_rot_start_pos1": 0,
+  "osc_rot_start_pos2": 0,
+  "laser_blocked_level": 1,
+  "end_swap1": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "end_enable1": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "brake_motor": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "brake_auto": 1,
+  "brake_release_level": 1,
+  "brake_on_delay_ms": 200,
+  "brake_off_delay_ms": 300,
+  "end_debounce_ms": 20,
+  "group_stop_on_limit": 1
+}
