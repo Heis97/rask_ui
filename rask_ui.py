@@ -43,6 +43,10 @@ DEFAULT_CONFIG = {
     # толчок: false — как в BTP_fabion_kaliningrad (M587/M594 S±10000 при нажатии, S0/T при отпускании);
     # true — M595 со сторожевым таймером платы (нужна прошивка с M595)
     "jog_watchdog": False,
+    # подключаться к шлюзу сразу при запуске и переподключаться при обрыве
+    "auto_connect": True,
+    # при первом подключении после запуска интерфейса выключить учёт концевиков у всех моторов (M592 E0)
+    "ends_off_on_start": True,
 }
 JOG_DIST_MM = 10000     # как в BTP: ход ограничат концевики и мягкие пределы
 
@@ -262,7 +266,7 @@ class MotorRow:
         ind.grid(row=row, column=c, padx=4)
         c += 1
         # концевики мотора: снять галочку — мотор ездит без упоров (наладка), база недоступна
-        self.end_en = tk.BooleanVar(value=True)
+        self.end_en = tk.BooleanVar(value=False)
         self._end_en_changed = 0.0
         ttk.Checkbutton(ind, text="конц.", variable=self.end_en, command=self._end_toggle).pack(side="left", padx=(0, 4))
         if kind == "lift":
@@ -455,6 +459,9 @@ class App:
         self.brake_motor = [0, 1, 2, 3]
         self._prev_packets, self._prev_t = 0, time.time()
         self._jog, self._jog_after = None, None
+        self._auto = bool(self.cfg.get("auto_connect", True))   # автоподключение включено
+        self._connecting = False
+        self._ends_reset_done = False
 
         root.title("РАСК — управление лифтами и аутригерами")
         root.geometry("1180x860")
@@ -487,26 +494,30 @@ class App:
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.bind("<Escape>", lambda e: self.stop_all())
         self.root.after(100, self.tick)
+        self.root.after(300, self._auto_connect_tick)
 
     # ---------------- верхняя панель ----------------
     def _build_top(self):
         top = ttk.Frame(self.root, padding=6)
         top.pack(fill="x")
         ttk.Label(top, text="Шлюз").pack(side="left")
-        self.e_host = ttk.Entry(top, width=14)
+        self.e_host = ttk.Entry(top, width=12)
         self.e_host.insert(0, self.cfg["host"])
         self.e_host.pack(side="left", padx=2)
         self.e_port = ttk.Entry(top, width=6)
         self.e_port.insert(0, str(self.cfg["port"]))
         self.e_port.pack(side="left", padx=2)
-        self.b_conn = ttk.Button(top, text="Подключить", command=self.toggle_connect)
+        self.b_conn = ttk.Button(top, text="Отключить" if self.cfg.get("auto_connect", True) else "Подключить",
+                                 width=11, command=self.toggle_connect)
         self.b_conn.pack(side="left", padx=4)
-        self.l_status = tk.Label(top, text="нет связи", width=26, bg=C_OFF, relief="groove")
+        self.l_status = tk.Label(top, text="нет связи", width=20, bg=C_OFF, relief="groove")
         self.l_status.pack(side="left", padx=6)
 
         ttk.Button(top, text="СТОП (Esc)", style="Stop.TButton", command=self.stop_all).pack(side="right", padx=4)
-        ttk.Button(top, text="Моторы выкл", command=lambda: self.board("M587 F")).pack(side="right", padx=2)
-        ttk.Button(top, text="Моторы вкл", command=lambda: self.board("M587 W")).pack(side="right", padx=2)
+        ttk.Button(top, text="Моторы выкл", width=11, command=lambda: self.board("M587 F")).pack(side="right", padx=2)
+        ttk.Button(top, text="Моторы вкл", width=10, command=lambda: self.board("M587 W")).pack(side="right", padx=2)
+        ttk.Button(top, text="Конц. выкл", width=10, command=lambda: self.set_all_ends(False)).pack(side="right", padx=2)
+        ttk.Button(top, text="Конц. вкл", width=9, command=lambda: self.set_all_ends(True)).pack(side="right", padx=2)
 
     # ---------------- тормоза ----------------
     def _build_brakes(self, parent):
@@ -583,7 +594,7 @@ class App:
         ("soft_max_pos1", "макс, шаги", int, 9),
     ]
     # значения по умолчанию — как в SettingsString.fill_missing() шлюза
-    MOTOR_DEFAULTS = {"steps_per_mm1": 100, "motor_dir1": 1, "home_dir1": 1, "end_inv1": 0, "end_swap1": 0, "end_enable1": 1,
+    MOTOR_DEFAULTS = {"steps_per_mm1": 100, "motor_dir1": 1, "home_dir1": 1, "end_inv1": 0, "end_swap1": 0, "end_enable1": 0,
                       "v_def1": 2.0, "a_max1": 2.0, "soft_en1": 0, "soft_min_pos1": 0, "soft_max_pos1": 100000}
     BRAKE_DEFAULTS = {"brake_auto": 1, "brake_release_level": 1, "brake_on_delay_ms": 200,
                       "brake_off_delay_ms": 300, "end_debounce_ms": 20, "group_stop_on_limit": 1}
@@ -843,17 +854,70 @@ class App:
             return None
 
     def toggle_connect(self):
-        if self.link.connected:
+        if self.link.connected or self._auto:
+            # «Отключить»: разорвать связь и не переподключаться, пока не нажмут «Подключить»
+            self._auto = False
             self.link.disconnect()
             self.b_conn.config(text="Подключить")
+            self.log("отключено от шлюза")
             return
+        self._auto = True
+        self.b_conn.config(text="Отключить")
+        self._try_connect(manual=True)
+
+    def _try_connect(self, manual=False):
+        """Попытка подключения в отдельном потоке, чтобы окно не зависало."""
+        if self._connecting or self.link.connected:
+            return
+        self._connecting = True
+        host = self.e_host.get().strip()
         try:
-            self.link.connect(self.e_host.get().strip(), int(self.e_port.get()))
+            port = int(self.e_port.get())
+        except ValueError:
+            self._connecting = False
+            self.log("неверный порт шлюза", err=True)
+            return
+
+        def worker():
+            err = None
+            try:
+                self.link.connect(host, port)
+            except OSError as e:
+                err = e
+            self.root.after(0, lambda: self._connect_done(host, port, err, manual))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _connect_done(self, host, port, err, manual):
+        self._connecting = False
+        if err is None:
+            self.log("подключено к шлюзу %s:%s" % (host, port))
             self.b_conn.config(text="Отключить")
-            self.log("подключено к шлюзу %s:%s" % (self.e_host.get(), self.e_port.get()))
-        except (OSError, ValueError) as e:
-            self.log("не удалось подключиться: %s" % e, err=True)
-            messagebox.showerror("РАСК", "Не удалось подключиться к шлюзу:\n%s\n\nЗапущен ли tcp_to_udp_rask?" % e)
+            if not self._auto:                  # пока подключались, нажали «Отключить»
+                self.link.disconnect()
+                return
+            if self.cfg.get("ends_off_on_start", True) and not self._ends_reset_done:
+                self._ends_reset_done = True
+                self.set_all_ends(False)
+                self.log("учёт концевиков выключен у всех моторов (включается галочками «конц.»)")
+        elif manual:
+            self.log("не удалось подключиться: %s" % err, err=True)
+            messagebox.showerror("РАСК", "Не удалось подключиться к шлюзу:\n%s\n\n"
+                                 "Запущен ли tcp_to_udp_rask? Интерфейс будет пробовать подключиться сам." % err)
+
+    def _auto_connect_tick(self):
+        if self._auto and not self.link.connected:
+            self._try_connect()
+        self.root.after(2000, self._auto_connect_tick)
+
+    def set_all_ends(self, on):
+        """Галочки «конц.» у всех моторов + одна команда плате."""
+        now = time.time()
+        for g in self.groups.values():
+            for r in g.rows:
+                r.end_en.set(on)
+                r._end_en_changed = now
+        self.send_end_mask()
 
     # ---------------- обновление ----------------
     def tick(self):
@@ -864,8 +928,9 @@ class App:
             rate = (self.link.packets - self._prev_packets) / (now - self._prev_t)
             self._prev_packets, self._prev_t = self.link.packets, now
             if not self.link.connected:
-                self.l_status.config(text="нет связи со шлюзом", bg=C_OFF)
-                self.b_conn.config(text="Подключить")
+                self.l_status.config(text="нет связи — переподключение…" if self._auto else "нет связи со шлюзом",
+                                     bg=C_WARN if self._auto else C_OFF)
+                self.b_conn.config(text="Отключить" if self._auto else "Подключить")
             elif st["age"] is None or st["age"] > 1.0:
                 self.l_status.config(text="шлюз есть, плата молчит", bg=C_WARN)
             else:
@@ -899,6 +964,8 @@ class App:
         except ValueError:
             pass
         self.cfg["settings_json"] = self.e_json.get().strip()
+        self.cfg.setdefault("auto_connect", True)
+        self.cfg.setdefault("ends_off_on_start", True)
         self.cfg.setdefault("mode", {})
         self.cfg.setdefault("units", {})
         for k, g in self.groups.items():
